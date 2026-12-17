@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0f766e">
+  <title>清掃スタッフ出勤管理 | Villa West Hills</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --primary: #0f766e; --primary-dark: #0d5c56; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+      background: #f0fdfa;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 16px); }
+    .card { background: white; border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .btn-primary { background: var(--primary); color: white; border-radius: 12px; font-weight: 600; transition: all 0.15s; }
+    .btn-primary:active { transform: scale(0.97); background: var(--primary-dark); }
+    .btn-outline { border: 2px solid var(--primary); color: var(--primary); border-radius: 12px; font-weight: 600; }
+    .nav-item.active { color: var(--primary); font-weight: 700; }
+    .status-new { background: #dcfce7; color: #166534; }
+    .status-change { background: #fef3c7; color: #92400e; }
+    .status-cancel { background: #fee2e2; color: #991b1b; }
+    .mark-o { background: #dcfce7; color: #166534; }
+    .mark-x { background: #fee2e2; color: #991b1b; }
+    input, select { font-size: 16px !important; }
+    .spinner { width: 40px; height: 40px; border: 4px solid #99f6e4; border-top-color: #0f766e; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="min-h-screen pb-24">
+
+  <!-- ★★★ ここを自分のGASデプロイURLに書き換えてください ★★★ -->
+  <script>
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbw6xcJVuriN2Oeb1HQg4aN-HDE2GBF0eYWQSn6oM-C7_ePLhfyPTqZf0nFUrbYzRIyr/exec';
+  </script>
+  <!-- ====================================================================================== -->
+
+  <header class="sticky top-0 z-40 bg-teal-700 text-white shadow-md">
+    <div class="px-4 py-3 flex items-center justify-between">
+      <div>
+        <h1 class="text-lg font-bold leading-tight">清掃出勤管理</h1>
+        <p class="text-xs text-teal-100 opacity-90">Villa West Hills ・ 複数人共有</p>
+      </div>
+      <button id="btn-refresh" class="p-2 rounded-full bg-teal-600 active:bg-teal-800" title="更新">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="loading" class="fixed inset-0 bg-white/90 z-50 flex items-center justify-center">
+    <div class="text-center">
+      <div class="spinner mx-auto mb-3"></div>
+      <p class="text-teal-800 font-medium" id="loading-text">データ取得中...</p>
+    </div>
+  </div>
+
+  <div id="error-box" class="hidden mx-4 mt-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-800 text-sm">
+    <p class="font-bold mb-1">エラー</p>
+    <p id="error-msg" class="whitespace-pre-wrap"></p>
+    <button id="btn-retry" class="mt-3 w-full py-2 btn-outline text-sm">再試行</button>
+  </div>
+
+  <main id="app" class="hidden px-3 pt-3 space-y-4">
+    <section id="tab-clean" class="space-y-3">
+      <div class="flex items-center justify-between px-1">
+        <h2 class="font-bold text-teal-900 text-base">🧹 清掃予定日</h2>
+        <span id="clean-count" class="text-xs bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full font-medium">0件</span>
+      </div>
+      <div class="flex gap-2 px-1">
+        <button type="button" id="btn-view-future" class="flex-1 py-2 rounded-lg text-sm font-medium bg-teal-600 text-white">今後（今日〜）</button>
+        <button type="button" id="btn-view-past" class="flex-1 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-600">過去を見る</button>
+      </div>
+      <button type="button" id="btn-toggle-add" class="w-full py-3 btn-primary text-sm">＋ 清掃予定を手動追加</button>
+      <div id="manual-add-form" class="hidden card p-3 space-y-2">
+          <div class="flex gap-2">
+            <button type="button" data-kind="daytrip" class="kind-btn flex-1 py-2 rounded-lg text-sm font-medium bg-teal-600 text-white">日帰り</button>
+            <button type="button" data-kind="stay" class="kind-btn flex-1 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-600">宿泊（アウト日）</button>
+          </div>
+          <label class="block text-xs text-gray-500">清掃日（日帰り＝当日 / 宿泊＝チェックアウト日）
+            <input type="date" id="manual-date" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+          </label>
+          <label id="wrap-manual-start" class="hidden block text-xs text-gray-500">チェックイン日（任意）
+            <input type="date" id="manual-start" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+          </label>
+          <label class="block text-xs text-gray-500">ゲスト名 / メモ
+            <input type="text" id="manual-summary" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" placeholder="例: 日帰り利用 / 田中様" maxlength="60">
+          </label>
+          <label class="block text-xs text-gray-500">人数
+            <input type="number" id="manual-guests" min="0" max="30" value="0" class="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+          </label>
+          <button type="button" id="btn-add-manual" class="w-full py-2.5 btn-primary text-sm">追加する</button>
+      </div>
+      <div id="clean-list" class="space-y-3"></div>
+      <p id="no-clean" class="hidden text-center text-gray-500 py-8 text-sm">該当する清掃予定はありません</p>
+    </section>
+
+    <section id="tab-bookings" class="hidden space-y-3">
+      <div class="flex items-center justify-between px-1">
+        <h2 class="font-bold text-teal-900 text-base">📅 予約一覧</h2>
+        <span id="booking-count" class="text-xs bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full font-medium">0件</span>
+      </div>
+      <div id="booking-list" class="space-y-2"></div>
+    </section>
+
+    <section id="tab-changes" class="hidden space-y-3">
+      <div class="flex items-center justify-between px-1">
+        <h2 class="font-bold text-teal-900 text-base">📢 予約の新規・変更・キャンセル</h2>
+        <span id="changes-count" class="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-medium">0件</span>
+      </div>
+      <div id="changes-list" class="space-y-2"></div>
+      <p id="no-changes" class="hidden text-center text-gray-500 py-8 text-sm">最近の変更はありません</p>
+    </section>
+
+    <section id="tab-report" class="hidden space-y-4">
+      <div class="card p-4">
+        <h2 class="font-bold text-teal-900 mb-3">📊 月別レポート</h2>
+        <div class="flex gap-2 mb-4">
+          <select id="report-year" class="flex-1 border border-gray-300 rounded-lg px-3 py-2 bg-white"></select>
+          <select id="report-month" class="flex-1 border border-gray-300 rounded-lg px-3 py-2 bg-white">
+            <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
+            <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
+            <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
+            <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+          </select>
+        </div>
+        <button id="btn-gen-report" class="w-full py-3 btn-primary text-sm">レポート生成</button>
+      </div>
+      <div id="report-result" class="hidden space-y-3"></div>
+    </section>
+
+    <section id="tab-settings" class="hidden space-y-4">
+      <div class="card p-4 space-y-3">
+        <h2 class="font-bold text-teal-900">ℹ️ このシステムについて</h2>
+        <p class="text-xs text-gray-600 leading-relaxed">
+          ・予約データ（iCal）→ スプレッドシートの <b>Bookings</b> シートに保存<br>
+          ・出勤登録（○/✗）→ <b>Attendance</b> シートに保存<br>
+          ・iCalの更新は30分ごとの自動トリガーで実行されます<br>
+          ・画面はレンタルサーバー、データはGoogleスプレッドシートで管理<br>
+          複数のスタッフが同時に利用可能です。
+        </p>
+        <p class="text-xs text-gray-500">最終更新: <span id="last-updated">-</span></p>
+      </div>
+      <div class="card p-4 space-y-3">
+        <h2 class="font-bold text-teal-900">管理者向け</h2>
+        <button id="btn-manual-sync" class="w-full py-2.5 btn-primary text-sm mb-2">今すぐiCalを同期</button>
+        <button id="btn-clear-orphans" class="w-full py-2.5 btn-outline text-sm text-orange-700 border-orange-400 mb-2">予約なしの出勤スタッフを削除</button>
+        <button id="btn-clear-attendance" class="w-full py-2.5 btn-outline text-sm text-red-600 border-red-300">出勤データのみクリア（全削除）</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 safe-bottom z-40 shadow-[0_-2px_10px_rgba(0,0,0,0.05)]">
+    <div class="flex justify-around items-center h-16">
+      <button data-tab="clean" class="nav-item active flex flex-col items-center justify-center flex-1 py-1 text-[11px] text-gray-500">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mb-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" /></svg>
+        清掃
+      </button>
+      <button data-tab="bookings" class="nav-item flex flex-col items-center justify-center flex-1 py-1 text-[11px] text-gray-500">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mb-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+        予約
+      </button>
+      <button data-tab="changes" class="nav-item flex flex-col items-center justify-center flex-1 py-1 text-[11px] text-gray-500">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mb-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
+        変更
+      </button>
+      <button data-tab="report" class="nav-item flex flex-col items-center justify-center flex-1 py-1 text-[11px] text-gray-500">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mb-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+        レポート
+      </button>
+      <button data-tab="settings" class="nav-item flex flex-col items-center justify-center flex-1 py-1 text-[11px] text-gray-500">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mb-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+        設定
+      </button>
+    </div>
+  </nav>
+
+  <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-4 py-2.5 rounded-full text-sm z-50 shadow-lg max-w-[90vw] text-center"></div>
+
+  <script>
+    let state = { events: [], cleaningDays: {}, changes: [], lastUpdated: null, viewMode: "future" };
+
+    function $(id) { return document.getElementById(id); }
+    function showToast(msg, ms = 2500) {
+      const t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
+      setTimeout(() => t.classList.add("hidden"), ms);
+    }
+    function formatDateJP(dateStr) {
+      const d = new Date(dateStr + "T12:00:00");
+      const week = ["日","月","火","水","木","金","土"];
+      return (d.getMonth()+1) + "/" + d.getDate() + "(" + week[d.getDay()] + ")";
+    }
+    function todayStr() {
+      const d = new Date();
+      return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+    }
+    function escapeHtml(str) {
+      return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+    function showLoading(text) {
+      $("loading-text").textContent = text || "処理中...";
+      $("loading").classList.remove("hidden");
+    }
+    function hideLoading() { $("loading").classList.add("hidden"); }
+
+    async function api(action, params = {}, method = "GET") {
+      if (!GAS_URL || GAS_URL.indexOf("script.google.com") === -1) {
+        throw new Error("GAS_URL が正しく設定されていません。Index.html 先頭の GAS_URL をデプロイURLに書き換えてください。");
+      }
+      let url = GAS_URL + (GAS_URL.indexOf("?") >= 0 ? "&" : "?") + "action=" + encodeURIComponent(action);
+      const options = { method: method, redirect: "follow" };
+
+      if (method === "GET") {
+        Object.keys(params).forEach(k => {
+          if (params[k] !== undefined && params[k] !== null) {
+            url += "&" + encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
+          }
+        });
+      } else {
+        options.headers = { "Content-Type": "text/plain;charset=utf-8" };
+        options.body = JSON.stringify(Object.assign({ action: action }, params));
+      }
+
+      const res = await fetch(url, options);
+      const textBody = await res.text();
+      let data;
+      try {
+        data = JSON.parse(textBody);
+      } catch (parseErr) {
+        // GASがHTMLエラーページを返した場合など
+        throw new Error("応答がJSONではありません (HTTP " + res.status + ")。デプロイ設定やGASのエラーを確認してください。\n" + textBody.slice(0, 200));
+      }
+      if (!res.ok && !data) throw new Error("HTTP " + res.status);
+      return data;
+    }
+
+    const LOCAL_CACHE_KEY = "cleaning_staff_cache_v1";
+
+    function saveLocalCache(data) {
+      try {
+        const payload = JSON.stringify({
+          t: Date.now(),
+          events: data.events,
+          cleaningDays: data.cleaningDays,
+          changes: data.changes,
+          lastUpdated: data.lastUpdated
+        });
+        localStorage.setItem(LOCAL_CACHE_KEY, payload);
+      } catch (e) {}
+    }
+
+    function loadLocalCache() {
+      try {
+        const raw = localStorage.getItem(LOCAL_CACHE_KEY);
+        if (!raw) return null;
+        const obj = JSON.parse(raw);
+        // 24時間以内なら即表示に使う
+        if (Date.now() - (obj.t || 0) > 24 * 60 * 60 * 1000) return null;
+        return obj;
+      } catch (e) { return null; }
+    }
+
+    function applyData(res) {
+      state.events = res.events || [];
+      state.cleaningDays = res.cleaningDays || {};
+      state.changes = res.changes || [];
+      state.lastUpdated = res.lastUpdated || "-";
+      renderAll();
+      $("app").classList.remove("hidden");
+      $("error-box").classList.add("hidden");
+    }
+
+    async function loadData(opts) {
+      opts = opts || {};
+      const force = !!opts.force;
+      const silent = !!opts.silent;
+
+      // 1) ローカルキャッシュで即表示（体感速度UP）
+      if (!force) {
+        const local = loadLocalCache();
+        if (local && local.events) {
+          applyData(local);
+          hideLoading();
+          // 裏で最新を取りに行く
+          silentRefresh();
+          return;
+        }
+      }
+
+      if (!silent) {
+        showLoading("カレンダーと出勤データを取得中...");
+        $("error-box").classList.add("hidden");
+      }
+      try {
+        const res = await api("getInitialData", force ? { force: "1" } : {});
+        if (!res.success) throw new Error(res.error || "取得失敗");
+        applyData(res);
+        saveLocalCache(res);
+        hideLoading();
+        if (res.message) setTimeout(() => showToast(res.message, 1800), 300);
+      } catch (err) {
+        console.error(err);
+        hideLoading();
+        // キャッシュがあればエラーでも見せ続ける
+        if (!$("app").classList.contains("hidden")) {
+          showToast("最新の取得に失敗: " + (err.message || err));
+        } else {
+          $("error-box").classList.remove("hidden");
+          $("error-msg").textContent = err.message || String(err);
+        }
+      }
+    }
+
+    async function silentRefresh() {
+      try {
+        const res = await api("getInitialData");
+        if (res && res.success) {
+          applyData(res);
+          saveLocalCache(res);
+        }
+      } catch (e) {}
+    }
+
+    function renderAll() {
+      renderChanges();
+      renderCleanList();
+      renderBookings();
+      renderReportSelectors();
+      $("last-updated").textContent = state.lastUpdated;
+    }
+
+    function renderChanges() {
+      const list = $("changes-list");
+      const noChanges = $("no-changes");
+      const countEl = $("changes-count");
+      const changes = state.changes || [];
+      countEl.textContent = changes.length + "件";
+      if (!changes.length) {
+        list.innerHTML = "";
+        noChanges.classList.remove("hidden");
+        return;
+      }
+      noChanges.classList.add("hidden");
+      list.innerHTML = changes.map(c => {
+        const cls = c.type === "new" ? "status-new" : c.type === "change" ? "status-change" : "status-cancel";
+        const label = c.type === "new" ? "新規" : c.type === "change" ? "変更" : "キャンセル";
+        return '<div class="card p-3 flex items-start gap-2 ' + cls + ' rounded-xl"><span class="font-bold text-xs shrink-0 px-2 py-0.5 rounded bg-white/60">' + label + '</span><span class="text-xs leading-snug flex-1">' + escapeHtml(c.msg) + '</span></div>';
+      }).join("");
+    }
+
+    function renderCleanList() {
+      const list = $("clean-list");
+      const noClean = $("no-clean");
+      const countEl = $("clean-count");
+      const today = todayStr();
+
+      // 全予約を日付で引きやすいようにマップ化
+      const byStart = {};
+      const byEnd = {};
+      (state.events || []).forEach(ev => {
+        if (!byStart[ev.start]) byStart[ev.start] = [];
+        byStart[ev.start].push(ev);
+        if (!byEnd[ev.end]) byEnd[ev.end] = [];
+        byEnd[ev.end].push(ev);
+      });
+
+      // 今後 / 過去 でフィルタ
+      const allKeys = Object.keys(state.cleaningDays);
+      let allDays;
+      if (state.viewMode === 'past') {
+        // 過去：今日より前、新しい順
+        allDays = allKeys.filter(d => d < today).sort().reverse();
+      } else {
+        // 今後：今日以降、古い順
+        allDays = allKeys.filter(d => d >= today).sort();
+      }
+      const normalDays = allDays.filter(d => (byEnd[d] && byEnd[d].length) || (state.cleaningDays[d].bookings || []).length);
+      const orphanDays = allDays.filter(d => {
+        const hasBooking = (byEnd[d] && byEnd[d].length) || (state.cleaningDays[d].bookings || []).length;
+        const hasAtt = (state.cleaningDays[d].attendance || []).length > 0;
+        return !hasBooking && hasAtt;
+      });
+
+      countEl.textContent = normalDays.length + "件";
+
+      if (!normalDays.length && !orphanDays.length) {
+        list.innerHTML = "";
+        noClean.classList.remove("hidden");
+        return;
+      }
+      noClean.classList.add("hidden");
+
+      function buildCard(day, isOrphan) {
+      function isDaytrip(b) {
+          if (!b) return false;
+          if (Number(b.nights) === 0) return true;
+          if (b.start && b.end && b.start === b.end) return true;
+          return false;
+        }
+        function isManualEv(b) {
+          return !!(b && (b.manual || String(b.uid || "").indexOf("manual-") === 0));
+        }
+        function bookingLine(b, colorCls) {
+          const dayLabel = isDaytrip(b) ? "日帰り" : ((b.nights || 0) + "泊");
+          const del = isManualEv(b)
+            ? ' <button type="button" class="del-manual-btn text-red-500 underline ml-1" data-uid="' + escapeHtml(b.uid) + '">削除</button>'
+            : "";
+          const badge = isManualEv(b) ? '<span class="text-[10px] text-amber-700 ml-1">手動</span>' : "";
+          return '<div class="text-gray-700">' + escapeHtml(b.summary) +
+            ' <span class="font-semibold ' + colorCls + '">（' + (b.guests || "?") + "名 / " + dayLabel + "）</span>" + badge + del + "</div>";
+        }
+
+        const info = state.cleaningDays[day] || { bookings: [], attendance: [] };
+        const rawEnds = byEnd[day] || info.bookings || [];
+        const rawStarts = byStart[day] || [];
+
+        // 日帰りは OUT/IN と同列に扱わない
+        const daytrips = rawEnds.filter(isDaytrip);
+        const checkouts = rawEnds.filter(b => !isDaytrip(b));
+        const sameDayCheckins = rawStarts.filter(b => !isDaytrip(b));
+
+        let nextCheckins = sameDayCheckins;
+        let nextCheckinDate = day;
+        if (!sameDayCheckins.length) {
+          const futureStarts = Object.keys(byStart).filter(d => d > day).sort();
+          if (futureStarts.length) {
+            nextCheckinDate = futureStarts[0];
+            nextCheckins = (byStart[nextCheckinDate] || []).filter(b => !isDaytrip(b) || nextCheckinDate !== day);
+          } else {
+            nextCheckins = [];
+            nextCheckinDate = null;
+          }
+        }
+        const isSameDayTurnover = checkouts.length > 0 && sameDayCheckins.length > 0;
+        const hasDaytrip = daytrips.length > 0;
+
+        let bookingInfoHtml = "";
+        if (daytrips.length || checkouts.length || nextCheckins.length) {
+          bookingInfoHtml += '<div class="space-y-2 text-xs">';
+          if (daytrips.length) {
+            bookingInfoHtml += '<div class="bg-violet-50 rounded-lg p-2.5 border-2 border-violet-400">';
+            bookingInfoHtml += '<div class="font-bold text-violet-800 mb-1">【日帰り利用】</div>';
+            daytrips.forEach(b => { bookingInfoHtml += bookingLine(b, "text-violet-700"); });
+            bookingInfoHtml += "</div>";
+          }
+          if (checkouts.length) {
+            bookingInfoHtml += '<div class="bg-orange-50 rounded-lg p-2.5 border border-orange-100">';
+            bookingInfoHtml += '<div class="font-bold text-orange-800 mb-1">🚪 チェックアウト <span class="font-normal text-orange-600">(' + formatDateJP(day) + ")</span></div>";
+            checkouts.forEach(b => { bookingInfoHtml += bookingLine(b, "text-orange-700"); });
+            bookingInfoHtml += "</div>";
+          }
+          if (nextCheckins.length) {
+            if (isSameDayTurnover) {
+              bookingInfoHtml += '<div class="bg-red-50 rounded-lg p-2.5 border-2 border-red-400 shadow-sm">';
+              bookingInfoHtml += '<div class="font-bold text-red-700 mb-1">⚡ 当日入れ替え（アウト→イン） <span class="text-[10px] font-normal bg-red-200 text-red-800 px-1.5 py-0.5 rounded">要注意</span></div>';
+              bookingInfoHtml += '<div class="text-red-600 text-[11px] mb-1">チェックイン日: ' + formatDateJP(nextCheckinDate) + "（清掃当日）</div>";
+              nextCheckins.forEach(b => { bookingInfoHtml += bookingLine(b, "text-red-700"); });
+              bookingInfoHtml += "</div>";
+            } else {
+              bookingInfoHtml += '<div class="bg-blue-50 rounded-lg p-2.5 border border-blue-100">';
+              bookingInfoHtml += '<div class="font-bold text-blue-800 mb-1">🔑 次のチェックイン</div>';
+              bookingInfoHtml += '<div class="text-blue-600 text-[11px] mb-1">チェックイン日: ' + formatDateJP(nextCheckinDate) + "</div>";
+              nextCheckins.forEach(b => { bookingInfoHtml += bookingLine(b, "text-blue-700"); });
+              bookingInfoHtml += "</div>";
+            }
+          } else if (!hasDaytrip) {
+            bookingInfoHtml += '<div class="bg-gray-50 rounded-lg p-2.5 text-gray-500">次のチェックイン予約なし（空室）</div>';
+          }
+          bookingInfoHtml += "</div>";
+        } else {
+          bookingInfoHtml = '<span class="text-gray-400 text-xs">（関連予約なし）</span>';
+        }
+
+        const att = info.attendance || [];
+        const attHtml = att.length
+          ? att.map(a => {
+              const markCls = a.available ? "mark-o" : "mark-x";
+              const mark = a.available ? "○" : "✗";
+              const tsShort = a.ts ? a.ts.slice(5, 16).replace("T", " ") : "";
+              return '<div class="flex items-center gap-2 text-sm py-1.5 border-b border-gray-50 last:border-0" data-staff-name="' + escapeHtml(a.name) + '"><span class="w-7 h-7 rounded-full ' + markCls + ' flex items-center justify-center font-bold text-sm shrink-0">' + mark + '</span><span class="flex-1 font-medium truncate">' + escapeHtml(a.name) + '</span><span class="text-xs text-gray-400 shrink-0">' + tsShort + '</span><button type="button" class="del-staff-btn text-red-500 text-xs px-2 py-1 rounded hover:bg-red-50 shrink-0" title="削除">削除</button></div>';
+            }).join("")
+          : '<p class="text-xs text-gray-400 py-2">まだ出勤登録がありません</p>';
+
+        const oCount = att.filter(a => a.available).length;
+        const checkoutGuests = checkouts.reduce((s, b) => s + (Number(b.guests) || 0), 0);
+        const checkinGuests = nextCheckins.reduce((s, b) => s + (Number(b.guests) || 0), 0);
+        const daytripGuests = daytrips.reduce((s, b) => s + (Number(b.guests) || 0), 0);
+
+        let headerClass, headerTitle, cardExtra;
+        if (isOrphan) {
+          headerClass = 'bg-red-50 px-4 py-3 border-b-2 border-red-500 flex items-center justify-between';
+          headerTitle = '<div class="font-bold text-red-700 text-base">' + formatDateJP(day) + '</div>' +
+            '<div class="text-xs font-bold text-red-600 mt-0.5">⚠ 予約キャンセル済み</div>';
+          cardExtra = ' ring-2 ring-red-400';
+        } else if (hasDaytrip && !isSameDayTurnover && !checkouts.length) {
+          headerClass = 'bg-violet-100 px-4 py-3 border-b-2 border-violet-400 flex items-center justify-between';
+          headerTitle = '<div class="font-bold text-violet-900 text-base">' + formatDateJP(day) + ' <span class="text-xs font-bold bg-violet-600 text-white px-1.5 py-0.5 rounded ml-1">【日帰り利用】</span></div><div class="text-xs text-violet-700 mt-0.5">日帰り利用後の清掃</div>';
+          cardExtra = ' ring-2 ring-violet-400';
+        } else if (isSameDayTurnover) {
+          headerClass = 'bg-red-100 px-4 py-3 border-b-2 border-red-400 flex items-center justify-between';
+          headerTitle = '<div class="font-bold text-red-800 text-base">' + formatDateJP(day) + ' <span class="text-xs font-bold bg-red-500 text-white px-1.5 py-0.5 rounded ml-1">当日入れ替え</span></div><div class="text-xs text-red-700 mt-0.5">チェックアウト後の清掃（入れ替え）</div>';
+          cardExtra = ' ring-2 ring-red-400';
+        } else {
+          headerClass = 'bg-teal-50 px-4 py-3 border-b border-teal-100 flex items-center justify-between';
+          headerTitle = '<div class="font-bold text-teal-900 text-base">' + formatDateJP(day) + '</div><div class="text-xs text-teal-700 mt-0.5">チェックアウト後の清掃</div>';
+          cardExtra = '';
+        }
+
+        return '<div class="card overflow-hidden' + cardExtra + '" data-day="' + day + '">' +
+          '<div class="' + headerClass + '">' +
+            '<div>' + headerTitle + '</div>' +
+            '<div class="text-right text-xs text-gray-500">' + oCount + '名 ○</div>' +
+          '</div>' +
+          '<div class="px-4 py-3 space-y-1">' +
+            (isOrphan
+              ? '<div class="bg-red-50 rounded-lg p-2.5 border border-red-200 text-red-700 text-xs font-medium">この日の予約はキャンセルされています。出勤の必要有無を確認してください。</div>'
+              : bookingInfoHtml) +
+          '</div>' +
+          (!isOrphan && (checkoutGuests || checkinGuests || daytripGuests) ?
+            '<div class="px-4 pb-2 flex flex-wrap gap-2 text-xs">' +
+              (daytripGuests ? '<span class="bg-violet-100 text-violet-800 px-2 py-1 rounded-full">日帰り ' + daytripGuests + '名</span>' : '') +
+              (checkoutGuests ? '<span class="bg-orange-100 text-orange-800 px-2 py-1 rounded-full">OUT ' + checkoutGuests + '名</span>' : '') +
+              (checkinGuests ? '<span class="' + (isSameDayTurnover ? 'bg-red-200 text-red-800' : 'bg-blue-100 text-blue-800') + ' px-2 py-1 rounded-full">IN ' + checkinGuests + '名' + (isSameDayTurnover ? '（当日）' : '') + '</span>' : '') +
+            '</div>' : '') +
+          '<div class="px-4 py-2 border-t border-gray-100"><div class="text-xs font-medium text-gray-500 mb-1">出勤登録状況</div>' + attHtml + '</div>' +
+          (state.viewMode === 'past'
+            ? '<div class="px-4 pb-3 text-xs text-gray-400">過去の記録です。必要なら「削除」で修正できます。</div>'
+            : '<div class="px-4 pb-4 pt-1"><div class="flex gap-2 items-center">' +
+              '<input type="text" placeholder="名前を入力" class="flex-1 border border-gray-300 rounded-lg px-3 py-2.5 text-sm name-input" maxlength="20" autocomplete="name">' +
+              '<button class="mark-btn o-btn px-4 h-11 rounded-lg bg-green-100 text-green-800 font-bold text-sm active:bg-green-200 whitespace-nowrap" data-avail="1">○ 登録</button>' +
+            '</div></div>') +
+          '</div>';
+      } // end buildCard
+
+      let html = normalDays.map(d => buildCard(d, false)).join("");
+      if (orphanDays.length) {
+        html += '<div class="mt-4 mb-2 px-1"><h3 class="font-bold text-red-700 text-sm">⚠ 要確認（予約キャンセル済み・出勤登録あり）</h3></div>';
+        html += orphanDays.map(d => buildCard(d, true)).join("");
+      }
+      list.innerHTML = html;
+
+      list.querySelectorAll(".del-manual-btn").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          deleteManual(btn.dataset.uid);
+        });
+      });
+
+      list.querySelectorAll(".mark-btn").forEach(btn => {
+        btn.addEventListener("click", async (e) => {
+          const card = e.target.closest("[data-day]");
+          const day = card.dataset.day;
+          const nameInput = card.querySelector(".name-input");
+          const name = nameInput.value.trim();
+          if (!name) { showToast("名前を入力してください"); nameInput.focus(); return; }
+          btn.disabled = true;
+          showLoading("登録中...");
+          try {
+            const res = await api("addAttendance", { date: day, name: name, available: "1" }, "POST");
+            if (!res.success) throw new Error(res.error);
+            if (!state.cleaningDays[day]) state.cleaningDays[day] = { bookings: [], attendance: [] };
+            const att = state.cleaningDays[day].attendance;
+            const idx = att.findIndex(a => a.name === name);
+            const entry = { name: name, available: true, ts: (res.entry && res.entry.ts) || new Date().toISOString() };
+            if (idx >= 0) att[idx] = entry; else att.push(entry);
+            nameInput.value = "";
+            renderCleanList();
+            saveLocalCache({ events: state.events, cleaningDays: state.cleaningDays, changes: state.changes, lastUpdated: state.lastUpdated });
+            showToast(res.message || "登録しました");
+          } catch (err) {
+            showToast("登録失敗: " + err.message);
+          } finally {
+            hideLoading();
+            btn.disabled = false;
+          }
+        });
+      });
+
+      list.querySelectorAll(".del-staff-btn").forEach(btn => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const row = e.target.closest("[data-staff-name]");
+          const card = e.target.closest("[data-day]");
+          const day = card.dataset.day;
+          const name = row.dataset.staffName;
+          if (!confirm(name + " さんの登録を削除しますか？")) return;
+          btn.disabled = true;
+          showLoading("削除中...");
+          try {
+            const res = await api("removeAttendance", { date: day, name: name });
+            if (!res.success) throw new Error(res.error);
+            const att = (state.cleaningDays[day] && state.cleaningDays[day].attendance) || [];
+            state.cleaningDays[day].attendance = att.filter(a => a.name !== name);
+            renderCleanList();
+            saveLocalCache({ events: state.events, cleaningDays: state.cleaningDays, changes: state.changes, lastUpdated: state.lastUpdated });
+            showToast(res.message || "削除しました");
+          } catch (err) {
+            showToast("削除失敗: " + err.message);
+          } finally {
+            hideLoading();
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+
+    function renderBookings() {
+      const list = $("booking-list");
+      const countEl = $("booking-count");
+      const today = todayStr();
+      const future = state.events.filter(e => e.end >= today);
+      countEl.textContent = future.length + "件";
+      if (!future.length) {
+        list.innerHTML = '<p class="text-center text-gray-500 py-8 text-sm">今後の予約はありません</p>';
+        return;
+      }
+      list.innerHTML = future.map(e => {
+        const isDay = Number(e.nights) === 0 || e.start === e.end;
+        const isManual = !!(e.manual || String(e.uid||'').indexOf('manual-') === 0);
+        return '<div class="card p-3 flex gap-3">' +
+          '<div class="w-14 shrink-0 text-center">' +
+            '<div class="text-xs text-gray-500">' + (e.start ? (e.start.slice(5,7) + '/' + e.start.slice(8)) : '') + '</div>' +
+            '<div class="text-lg font-bold text-teal-700 leading-none">' + (isDay ? '日帰' : e.nights) + '</div>' +
+            '<div class="text-[10px] text-gray-400">' + (isDay ? 'り' : '泊') + '</div>' +
+          '</div>' +
+          '<div class="flex-1 min-w-0">' +
+            '<div class="font-medium text-sm truncate">' + escapeHtml(e.summary) + '</div>' +
+            '<div class="text-xs text-gray-500 mt-0.5">' + e.start + ' 〜 ' + e.end + '</div>' +
+            '<div class="text-xs mt-0.5"><span class="bg-teal-100 text-teal-800 px-1.5 py-0.5 rounded font-medium">' + (e.guests || '?') + '名</span></div>' +
+          '</div>' +
+          '<div class="text-xs text-teal-600 font-medium self-center text-center leading-tight">' +
+            (isManual ? '<div class="text-[10px] text-amber-700 mb-1">手動</div>' : '') +
+            '清掃<br>' + (e.end ? e.end.slice(5) : '') +
+            (isManual ? '<button type="button" class="del-manual-btn mt-1 text-red-500 underline text-[10px]" data-uid="' + escapeHtml(e.uid) + '">削除</button>' : '') +
+          '</div>' +
+        '</div>';
+      }).join("");
+
+      list.querySelectorAll(".del-manual-btn").forEach(btn => {
+        btn.addEventListener("click", () => deleteManual(btn.dataset.uid));
+      });
+    }
+
+    function renderReportSelectors() {
+      const yearSel = $("report-year");
+      const nowY = new Date().getFullYear();
+      yearSel.innerHTML = [nowY-1, nowY, nowY+1].map(y => '<option value="' + y + '">' + y + '年</option>').join("");
+      yearSel.value = nowY;
+      $("report-month").value = String(new Date().getMonth() + 1);
+    }
+
+    async function generateReport() {
+      const y = $("report-year").value;
+      const m = $("report-month").value;
+      showLoading("レポート生成中...");
+      try {
+        const res = await api("getReportData", { year: y, month: m });
+        if (!res.success) throw new Error(res.error);
+        const result = $("report-result");
+        result.classList.remove("hidden");
+        if (res.totalCleanDays === 0 && Object.keys(res.staff || {}).length === 0) {
+          result.innerHTML = '<div class="card p-6 text-center text-gray-500">該当月のデータがありません</div>';
+          return;
+        }
+        const staffRows = Object.entries(res.staff || {}).sort((a,b) => (b[1].o || 0) - (a[1].o || 0)).map(([name, c]) =>
+          '<tr class="border-b border-gray-100"><td class="py-2 pr-2 font-medium">' + escapeHtml(name) + '</td><td class="py-2 text-center text-green-700 font-semibold">' + (c.o || 0) + '</td></tr>'
+        ).join("") || '<tr><td colspan="2" class="py-3 text-center text-gray-400">登録なし</td></tr>';
+        const dayRows = (res.daysDetail || []).map(d => {
+          const oNames = (d.attendance || []).filter(a => a.available).map(a => a.name).join(", ") || "-";
+          return '<div class="border-b border-gray-100 py-2.5"><div class="font-medium text-sm">' + formatDateJP(d.date) + '</div><div class="text-xs mt-1 text-green-700">○ ' + escapeHtml(oNames) + '</div></div>';
+        }).join("");
+        result.innerHTML =
+          '<div class="card p-4"><h3 class="font-bold text-teal-900 mb-3">' + res.year + '年' + res.month + '月 サマリー</h3><div class="grid grid-cols-2 gap-2 text-center">' +
+          '<div class="bg-teal-50 rounded-xl p-3"><div class="text-2xl font-bold text-teal-800">' + res.totalCleanDays + '</div><div class="text-xs text-teal-600">清掃日数</div></div>' +
+          '<div class="bg-green-50 rounded-xl p-3"><div class="text-2xl font-bold text-green-700">' + res.totalO + '</div><div class="text-xs text-green-600">出勤登録数</div></div>' +
+          '</div></div>' +
+          '<div class="card p-4"><h3 class="font-bold text-teal-900 mb-2">スタッフ別集計（出勤回数）</h3><table class="w-full text-sm"><thead><tr class="text-xs text-gray-500 border-b"><th class="text-left py-1">名前</th><th class="text-center py-1">出勤回数（○）</th></tr></thead><tbody>' + staffRows + '</tbody></table></div>' +
+          '<div class="card p-4"><h3 class="font-bold text-teal-900 mb-2">日別詳細</h3>' + (dayRows || '<p class="text-sm text-gray-400">詳細なし</p>') + '</div>';
+      } catch (err) {
+        showToast("レポート失敗: " + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    document.querySelectorAll(".nav-item").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        ["clean", "bookings", "changes", "report", "settings"].forEach(t => {
+          $("tab-" + t).classList.toggle("hidden", t !== tab);
+        });
+      });
+    });
+
+        
+    let manualKind = "daytrip";
+
+    function deleteManual(uid) {
+      if (!uid) return;
+      if (!confirm("この手動の清掃予定を削除しますか？")) return;
+      showLoading("削除中...");
+      api("removeManualBooking", { uid: uid }).then(res => {
+        if (!res.success) throw new Error(res.error);
+        showToast(res.message || "削除しました");
+        return loadData({ force: true });
+      }).catch(err => {
+        showToast("削除失敗: " + err.message);
+        hideLoading();
+      });
+    }
+
+    function setViewMode(mode) {
+      state.viewMode = mode;
+      const fut = $("btn-view-future");
+      const past = $("btn-view-past");
+      if (mode === "past") {
+        fut.className = "flex-1 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-600";
+        past.className = "flex-1 py-2 rounded-lg text-sm font-medium bg-teal-600 text-white";
+      } else {
+        fut.className = "flex-1 py-2 rounded-lg text-sm font-medium bg-teal-600 text-white";
+        past.className = "flex-1 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-600";
+      }
+      renderCleanList();
+    }
+    $("btn-view-future").addEventListener("click", () => setViewMode("future"));
+    $("btn-view-past").addEventListener("click", () => setViewMode("past"));
+
+    $("btn-toggle-add").addEventListener("click", () => {
+      const form = $("manual-add-form");
+      const open = form.classList.contains("hidden");
+      form.classList.toggle("hidden");
+      $("btn-toggle-add").textContent = open ? "閉じる" : "＋ 清掃予定を手動追加";
+    });
+
+    document.querySelectorAll(".kind-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        manualKind = btn.dataset.kind;
+        document.querySelectorAll(".kind-btn").forEach(b => {
+          const on = b.dataset.kind === manualKind;
+          b.className = "kind-btn flex-1 py-2 rounded-lg text-sm font-medium " + (on ? "bg-teal-600 text-white" : "bg-gray-100 text-gray-600");
+        });
+        $("wrap-manual-start").classList.toggle("hidden", manualKind !== "stay");
+      });
+    });
+
+    $("btn-add-manual").addEventListener("click", async () => {
+      const date = $("manual-date").value;
+      if (!date) { showToast("日付を入力してください"); return; }
+      const summary = $("manual-summary").value.trim();
+      const guests = $("manual-guests").value;
+      const start = $("manual-start").value;
+      showLoading("追加中...");
+      try {
+        const payload = { date: date, type: manualKind, summary: summary, guests: guests };
+        if (manualKind === "stay" && start) payload.start = start;
+        const res = await api("addManualBooking", payload, "POST");
+        if (!res.success) throw new Error(res.error);
+        showToast(res.message || "追加しました");
+        $("manual-summary").value = "";
+        await loadData({ force: true });
+      } catch (err) {
+        showToast("追加失敗: " + err.message);
+        hideLoading();
+      }
+    });
+
+    $("btn-refresh").addEventListener("click", async () => {
+      showLoading("最新のiCalを取得して更新中...");
+      try {
+        const res = await api("manualSync");
+        if (!res.success) throw new Error(res.error || "同期失敗");
+        showToast(res.message || "最新データに更新しました");
+        await loadData({ force: true });
+      } catch (err) {
+        showToast("更新失敗: " + err.message);
+        await loadData({ force: true });
+      }
+    });
+    $("btn-retry").addEventListener("click", () => loadData());
+    $("btn-gen-report").addEventListener("click", generateReport);
+
+    $("btn-manual-sync").addEventListener("click", async () => {
+      showLoading("iCalを同期中...");
+      try {
+        const res = await api("manualSync");  // GETで呼ぶ（CORS・互換性のため）
+        if (!res.success) throw new Error(res.error || "同期失敗");
+        showToast(res.message || "同期しました");
+        await loadData({ force: true });
+      } catch (err) {
+        showToast("同期失敗: " + err.message);
+        hideLoading();
+      }
+    });
+
+    $("btn-clear-orphans").addEventListener("click", async () => {
+      if (!confirm("予約のない日（キャンセル等）に登録された出勤データだけを削除しますか？\n予約がある日の出勤はそのまま残ります。")) return;
+      showLoading("予約なし出勤を削除中...");
+      try {
+        const res = await api("clearOrphanAttendance");
+        if (!res.success) throw new Error(res.error);
+        showToast(res.message || "削除しました");
+        await loadData();
+      } catch (err) {
+        showToast("失敗: " + err.message);
+        hideLoading();
+      }
+    });
+
+    $("btn-clear-attendance").addEventListener("click", async () => {
+      if (!confirm("Attendanceシートの出勤データをすべて削除しますか？")) return;
+      showLoading("クリア中...");
+      try {
+        const res = await api("clearAttendance", {}, "POST");
+        if (!res.success) throw new Error(res.error);
+        Object.keys(state.cleaningDays).forEach(d => { state.cleaningDays[d].attendance = []; });
+        renderCleanList();
+        showToast("出勤データをクリアしました");
+      } catch (err) {
+        showToast("失敗: " + err.message);
+      } finally {
+        hideLoading();
+      }
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
